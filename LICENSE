@@ -1,0 +1,133 @@
+# MKSkill 版权与使用条款
+
+版权所有 © 2026 MKSkill（chw4851-lab）。保留所有权利。
+
+生效日期：2026-12-26
+
+---
+
+## 中文版本
+
+### 1. 版权归属
+
+1.1 本仓库（MKSkill）中的全部内容——包括但不限于 Skill 文件、参考细则、提示词、脚本与文档——均归作者（MKSkill / chw4851-lab）版权所有，保留所有权利。
+
+1.2 除本条款明确授予的有限使用许可外，作者不授予任何其他明示或默示权利。
+
+### 2. 有限免费使用许可
+
+在严格遵守本条款的前提下，作者授予你以下非独占、不可转让、不可再许可的免费使用权利：
+
+2.1 阅读本仓库中的全部 Skill 与相关说明文件。
+
+2.2 将本仓库中的 Skill 安装并复制到你自己的设备上使用（包括通过 `npx skills add`、`git clone` 或 AI Agent 自动安装）。
+
+2.3 在个人事务或自有业务中使用本仓库 Skill，包括使用 Skill 辅助产出的工作成果获得收入。
+
+2.4 在向你的客户提供服务（如咨询、代运营、设计、文案或开发等）时使用本仓库 Skill。你可以向客户交付由 Skill 辅助产出的最终成果，但不得向客户分发或转交本仓库 Skill 文件本身。
+
+2.5 在你自己的设备上对 Skill 做本地修改或适配，修改后的版本仅供你本人在自有设备上使用。
+
+### 3. 禁止事项
+
+未经作者事先书面许可，任何个人或组织不得：
+
+3.1 转载、镜像搬运或再分发本仓库内容本身（包括但不限于发布至其他代码仓库、网盘、知识星球、公众号、平台或社群）。
+
+3.2 将本仓库内容打包进其他 Skill 合集、软件产品、商业服务包或付费/免费课程中，或将其作为引流赠品提供给他人。
+
+3.3 出售本仓库内容，或以任何收费方式向他人提供本仓库文件本身。
+
+3.4 公开发布本仓库内容的修改版或衍生 Skill 包。
+
+3.5 删除、遮盖或篡改本仓库中的署名与版权声明。
+
+3.6 使用本仓库内容用于训练、微调或蒸馏任何人工智能模型。
+
+> 说明：直接分享本 GitHub 原始仓库链接不受本条限制。
+
+### 4. GitHub 浏览与 Fork
+
+4.1 GitHub 服务条款所允许的仓库浏览与 Fork 行为不受本条款影响。
+
+4.2 浏览或 Fork 不会授予你超出第 2 条范围的任何额外权利；Fork 产生的副本仍完整受本条款约束。
+
+### 5. 免责与许可终止
+
+5.1 本仓库内容按“现状（AS IS）”提供，不附带任何形式的明示或默示担保。使用者应自行承担使用本仓库内容及相关产出所产生的一切责任与风险。
+
+5.2 若你违反本条款任一规定，第 2 条授予你的全部使用许可自动终止，且你应立即停止使用并删除相关副本。
+
+### 6. 适用法律、语言与联系
+
+6.1 本条款适用中华人民共和国法律。
+
+6.2 本条款提供中文与英文文本；如两者存在任何歧义或不一致，以中文版本为准。
+
+6.3 如需申请商业分发、课程合作或其他书面授权，请通过本 GitHub 仓库（`https://github.com/chw4851-lab/MKSkill`）的 Issues 提交联系请求。
+
+---
+
+## English Version (Reference Translation)
+
+Copyright © 2026 MKSkill (chw4851-lab). All rights reserved.
+
+Effective Date: 2026-12-26
+
+### 1. Ownership
+
+1.1 All content in this repository (MKSkill)—including but not limited to Skills, reference documents, prompts, scripts, and documentation—is the copyrighted property of the author (MKSkill / chw4851-lab), with all rights reserved.
+
+1.2 No rights are granted except as expressly stated in these terms.
+
+### 2. Limited Free License
+
+Subject to compliance with these terms, the author grants you a non-exclusive, non-transferable, non-sublicensable license to:
+
+2.1 Read the Skills and related documentation in this repository.
+
+2.2 Install and copy the Skills onto your own devices (including via `npx skills add`, `git clone`, or automated installation by an AI Agent).
+
+2.3 Use the Skills for personal purposes or in your own business, including generating revenue from work outputs produced with the Skills.
+
+2.4 Use the Skills when providing services to your own clients (such as consulting, operations, design, writing, or development). You may deliver the work outputs produced with the Skills to clients, but you may not distribute or transfer the Skill files themselves to clients.
+
+2.5 Modify the Skills locally on your own devices strictly for your own personal or internal use.
+
+### 3. Restrictions
+
+Without prior written permission from the author, you may not:
+
+3.1 Repost, mirror, or redistribute the contents of this repository (including to other code repositories, cloud drives, platforms, or communities).
+
+3.2 Bundle the contents of this repository into other Skill collections, software products, commercial packages, or courses, or distribute them as promotional giveaways.
+
+3.3 Sell the contents of this repository or provide the files themselves to others for a fee.
+
+3.4 Publicly release modified or derivative versions of the contents of this repository.
+
+3.5 Remove, obscure, or alter any attribution or copyright notices.
+
+3.6 Use the contents of this repository to train, fine-tune, or distill any artificial intelligence models.
+
+> Note: Sharing direct links to this original GitHub repository is permitted.
+
+### 4. GitHub Viewing and Forking
+
+4.1 Viewing and forking permitted under the GitHub Terms of Service are not restricted by these terms.
+
+4.2 Viewing or forking does not grant any rights beyond Section 2. Forked copies remain fully governed by these terms.
+
+### 5. Disclaimer and Termination
+
+5.1 This repository is provided "AS IS", without warranty of any kind, express or implied. You assume all risks and responsibilities arising from using the repository and its outputs.
+
+5.2 Any breach of these terms automatically terminates all rights granted under Section 2, and you must immediately cease use and delete all copies.
+
+### 6. Governing Law, Language, and Contact
+
+6.1 These terms are governed by the laws of the People's Republic of China.
+
+6.2 In the event of any discrepancy between the Chinese and English versions, the Chinese version shall prevail.
+
+6.3 To request written authorization or licensing inquiries, please open an inquiry via the GitHub Issues page of this repository (`https://github.com/chw4851-lab/MKSkill`).
