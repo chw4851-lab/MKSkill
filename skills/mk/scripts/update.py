@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import json
+import http.client
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from mk_tx import (commit, digest, encode, head, linked, lock, preflight, read,
 ASSETS = HERE.parent / "assets"
 HISTORY = json.loads(read(ASSETS / "history.json"))
 LOCAL = json.loads(read(ASSETS / "release.json"))
-ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
+ERRORS = (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
           subprocess.SubprocessError, zipfile.BadZipFile, SystemExit)
 
 
@@ -184,14 +185,56 @@ def restore(args, root, state, paths):
                     bool(args.confirm), args.confirm)
 
 
-def load(args):
+def prior_compatibility(old, legacy):
+    if old:
+        return old["compatible"]
+    if legacy == "0.6.2":
+        # Pinned compatibility of the frozen archive, never the target release's list.
+        return ["0.2.1", "0.3.0", "0.4.0", "0.5.0", "0.5.1", "0.6.0", "0.6.1", "0.6.2"]
+    return ["0.2.1"] if legacy == "14483d2" else []
+
+
+def current(root, state):
+    meta = json.loads(read(safe(root, "mk/assets/release.json")) or b"{}")
+    template = json.loads(read(safe(root, "vault-maintain/assets/vault-template/template-meta.json")) or b"{}")
+    record = json.loads(read(safe(state, "installation.json")) or b"{}")
+    if record:
+        require(record["root"] == str(root), "installation target changed")
+        if "mk" in record["selected"]:
+            require(record["version"] == meta.get("version"), "installation mismatch")
+    return dict(version=record.get("version", meta.get("version")), template=template.get("template_version"))
+
+
+def installed(args, root, state):
+    raw = read(safe(state, "installation.json"))
+    if raw:
+        record = json.loads(raw)
+        require(record["root"] == str(root) and not args.legacy, "installation target changed")
+        return record
+    if args.legacy:
+        require(any(read(safe(root, k)) for k in HISTORY[args.legacy] if k.endswith("/SKILL.md")),
+                "no historical installation")
+        return dict(version={"14483d2": "0.2.0", "964391c": "0.0.0"}.get(args.legacy, args.legacy))
+    actual = current(root, state)
+    return actual if actual["version"] else LOCAL
+
+
+def load(args, root, state):
     if args.bundle:
-        return channel.unpack(Path(args.bundle).read_bytes(), args.sha256)
-    index = channel.latest()
+        archive = Path(args.bundle)
+        index = channel.verify(archive.with_name("UPDATE.json").read_bytes(),
+                               archive.with_name("UPDATE.json.sig").read_bytes())
+        require(not args.sha256 or args.sha256 == index["sha256"], "pin mismatch")
+    else:
+        require(not args.sha256, "pin requires a bundle")
+        index = channel.latest()
     goal, start = channel.version(index["version"]), channel.version(LOCAL["version"])
-    require(goal >= start and goal[0] == start[0], "manual version transition required")
-    return channel.unpack(channel.get(f"{index['tag']}/{channel.REPOSITORY}-{index['tag']}.zip", channel.MAX),
-                          index["sha256"], index)
+    require(goal >= start and goal >= channel.version(installed(args, root, state)["version"]),
+            "downgrade denied")
+    require(goal[0] == start[0] and index["min_updater"] <= 1, "manual version transition required")
+    raw = archive.read_bytes() if args.bundle else channel.get(
+        f"{index['tag']}/{channel.REPOSITORY}-{index['tag']}.zip", channel.MAX)
+    return channel.unpack(raw, index["sha256"], index)
 
 
 def run_update(args, root, state, paths):
@@ -210,7 +253,7 @@ def run_update(args, root, state, paths):
                                     if p.startswith("vault-maintain/")}, "modified template or tool")
             pkg, changes = dict(changed=False, version=info["version"], selected=selected), {}
         else:
-            info, data = load(args)
+            info, data = args.verified
             pkg, changes = package(root, state, info, data, args.legacy, args.keep_local)
         ops = None
         template = stage / "vault-maintain/assets/vault-template"
@@ -242,7 +285,7 @@ def run_update(args, root, state, paths):
                     "package changed after preview")
             pkg["recovery"] = str(rescue / "scripts/update.py")
             pkg.update(commit(root, state, record, changes, str(root),
-                              previous_compatible=old.get("compatible", ["0.2.1"])))
+                              previous_compatible=prior_compatibility(old, args.legacy)))
         if not args.package_only:
             for path, item in zip(paths, rows):
                 if item.get("changed") and not item.get("blocked"):
@@ -277,11 +320,12 @@ def main():
     require(not (root == state or root in state.parents or state in root.parents), "overlapping paths")
     paths = targets(args)
     if args.action == "status":
+        actual = current(root, state)
         rows = [inspect(p) for p in paths]
         for item in rows:
-            if "template" in item:
-                item["catchup"] = item["template"] != LOCAL["template_version"]
-        return dict(version=LOCAL["version"], template=LOCAL["template_version"], vaults=rows)
+            if "template" in item and actual["template"]:
+                item["catchup"] = item["template"] != actual["template"]
+        return dict(**actual, vaults=rows)
     if args.action == "prefer":
         with lock(safe(state, "transactions/check.lock")):
             path = safe(state, "preferences.json")
@@ -298,7 +342,7 @@ def main():
             write(path, encode(prefs))
             return prefs
     if args.action in ("check", "auto"):
-        result = channel.check(state, LOCAL, args.action == "auto")
+        result = channel.check(state, installed(args, root, state), args.action == "auto")
         if args.action == "check":
             result["vaults"] = [inspect(p) for p in paths]
         return result
@@ -312,6 +356,8 @@ def main():
             cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(stage / "scripts/update.py"),
                    *sys.argv[1:], "--root", str(root)]
             sys.exit(subprocess.call(cmd))
+    if args.action == "update":
+        args.verified = load(args, root, state)
     with lock(safe(state, "transactions/write.lock")) if args.confirm else contextlib.nullcontext():
         if args.action == "rollback":
             return restore(args, root, state, paths)
@@ -322,7 +368,7 @@ if __name__ == "__main__":
     try:
         output = main()
     except ERRORS[:-1] as exc:
-        output = dict(blocked=str(exc))
+        output = {} if sys.argv[1:2] == ["auto"] else dict(blocked=str(exc))
     print(encode(output).decode())
     if "blocked" in output or (output.get("applied") and any("blocked" in v for v in output["vaults"])):
         sys.exit(3)

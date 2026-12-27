@@ -1,6 +1,6 @@
 # 按交付找下一步
 
-发行候选见 `assets/release.json`。核当前宿主实际目录、版本来源、说明与依赖。同名冲突或缺依赖要说明，不把清单当已启用。普通问题不用遍历技能。以下只读入选正文，项目专项优先，不递归进入 mk，不擅自启动维护。
+发行信息见 `assets/release.json`。核当前宿主实际目录、版本来源、说明与依赖。同名冲突或缺依赖要说明，不把清单当已启用。普通问题不用遍历技能。以下只读入选正文，项目专项优先，不递归进入 mk，不擅自启动维护。
 
 - 思考决策。think-clarify 澄清问题，decision-track 记录重大选择的假设和验证条件，roundtable 仅经同意且符合独立模型条件再组织会审。各档由主持人依次读 think-clarify 和 work-handoff 的圆桌细则，补位与首席同版。
 - 知识记忆。明确要导入一批旧聊天或本机会话、预览和续导用 history-digest，单份临时整理与后台让路。work-handoff 从授权入口接续；涉及历史待核时按当前库入口主动读 history-digest 的复核段，不启动批量导入。context-digest、context-review、context-sentinel 分别消化、复盘、巡检，需另接数据和专用流程，普通会话不代跑。

@@ -1,13 +1,10 @@
 """Stable channel only. No credentials, user paths or custom endpoints."""
 import io
 import json
-import os
-from pathlib import Path
 import re
-import subprocess
-import tempfile
 import time
 import urllib.request
+import urllib.parse
 import zipfile
 
 from mk_tx import digest, encode, lock, read, require, safe, write
@@ -16,7 +13,9 @@ PRODUCT = "MK"
 REPOSITORY = f"{PRODUCT}Skill"
 BASE = f"https://github.com/chw4851-lab/{REPOSITORY}/releases/download/"
 # Filled only by an independently approved trust bootstrap, never from UPDATE.json.
-SIGNERS = b""
+PUBLIC = bytes.fromhex("2daca7849e8af775c86f0cfbebde45b104cc8d666f9e5cf7437b6012892c6374")
+DOMAIN = b"mk-release-v1\x00"
+LATEST = BASE.removesuffix("download/") + "latest/download/"
 MAX = 16 * 1024**2
 
 
@@ -25,27 +24,40 @@ def version(value):
     return tuple(map(int, value.split(".")))
 
 
+def trusted(url):
+    parsed = urllib.parse.urlsplit(url)
+    require(parsed.scheme == "https" and parsed.netloc in (
+        "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"),
+        "untrusted download host")
+
+
+class Redirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        trusted(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def get(asset, limit=65536):
-    with urllib.request.urlopen(BASE + asset, timeout=3) as response:
-        host = urllib.request.urlparse(response.url).hostname
-        require(response.url.startswith("https://") and host in (
-            "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"), host)
+    url = (LATEST if asset in ("UPDATE.json", "UPDATE.json.sig") else BASE) + asset
+    trusted(url)
+    with urllib.request.build_opener(Redirect).open(url, timeout=4) as response:
+        trusted(response.url)
         raw = response.read(limit + 1)
         require(len(raw) <= limit, "oversize download")
         return raw
 
 
 def verify(raw, signature):
-    require(SIGNERS, "stable signing identity not provisioned")
-    with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
-        (root / "trusted").write_bytes(SIGNERS)
-        (root / "signature").write_bytes(signature)
-        keygen = Path(os.environ["SystemRoot"]) / "System32/OpenSSH/ssh-keygen.exe" if os.name == "nt" else "ssh-keygen"
-        proc = subprocess.run([str(keygen), "-Y", "verify", "-f", str(root / "trusted"),
-                               "-I", PRODUCT.lower(), "-n", "mk-release", "-s", str(root / "signature")],
-                              input=raw, capture_output=True, timeout=5)
-        require(proc.returncode == 0, "invalid release signature")
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError:
+        raise ValueError("install cryptography in the trusted Python environment")
+    require(len(raw) <= 65536 and len(signature) == 64, "invalid metadata size")
+    try:
+        Ed25519PublicKey.from_public_bytes(PUBLIC).verify(signature, DOMAIN + raw)
+    except InvalidSignature:
+        raise ValueError("invalid release signature")
     index = json.loads(raw)
     require(index["product"] == PRODUCT and index["channel"] == "stable"
             and index["tag"] == "v" + index["version"] and index["published"]
@@ -55,8 +67,7 @@ def verify(raw, signature):
 
 
 def latest():
-    require(SIGNERS, "stable signing identity not provisioned")
-    return verify(get("stable/UPDATE.json"), get("stable/UPDATE.json.sig"))
+    return verify(get("UPDATE.json"), get("UPDATE.json.sig", 64))
 
 
 def unpack(raw, pin, index=None):
@@ -95,8 +106,9 @@ def unpack(raw, pin, index=None):
 def check(state, local, auto):
     def lookup():
         index = latest()
+        require(version(index["version"]) >= version(local["version"]), "downgrade denied")
         newer = version(index["version"]) > version(local["version"])
-        return dict(version=index["version"], newer=newer,
+        return dict(installed=local["version"], version=index["version"], newer=newer,
                     manual=index["min_updater"] > 1 or version(index["version"])[0] != version(local["version"])[0],
                     benefits=index["benefits"][:3] if newer else [])
 

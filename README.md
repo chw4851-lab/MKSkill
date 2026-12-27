@@ -1,49 +1,78 @@
 # MKSkill
 
-用中文整理资料、合并文稿、接续项目，或在自己的电脑上建立可选的个人工作库。**[下载 v0.6.2 试用包](https://github.com/chw4851-lab/MKSkill/releases/download/v0.6.2/MKSkill-v0.6.2.zip)** · [发行说明与校验文件](https://github.com/chw4851-lab/MKSkill/releases/tag/v0.6.2) · [18 颗技能清单](skills-manifest.json)
+**0.7.0 正式版** · [下载 v0.7.0 固定包](https://github.com/chw4851-lab/MKSkill/releases/download/v0.7.0/MKSkill-v0.7.0.zip) · [签名与校验文件](https://github.com/chw4851-lab/MKSkill/releases/tag/v0.7.0) · [18 颗技能](skills-manifest.json)
 
-这次新增 MK 主入口、文档维护和历史消化。已有 15 颗技能的用户可以在原工作库升级。此版为 `candidate`，需要手动核对并安装。稳定渠道尚未签发，自动查新和在线升级不可用。更新仓库、打开对话或说“更新 MK”都不会自动装上本版。
+用中文整理资料、合并文稿、接续项目，也可以在自己的电脑上建立个人工作库。
 
 ## 安装或升级
 
-可以把下段交给有本机文件权限的助手。也可以按下方命令自行操作。
+新装、15 颗旧版、0.6.2 试用版均需一次可信引导。旧版没有本次签发公钥，不能自行完成这一步。已安装正式版可直接说“打开 MK，检查更新”，然后按预演决定是否升级。
 
-> 请按 MKSkill v0.6.2 官方 README 核对我的宿主、安装位置和原有版本。只用固定试用包，确认来源和摘要后再运行工具。先备份、预演，说明技能变化、原库升级范围、手改和冲突。等我确认后应用，重开核对版本和原项目。不建新库、不导入聊天、不启用后台。
+> 请按 MKSkill 官方固定版说明核对我的宿主、安装位置和来源。先向我核对独立可信的引导包摘要和公钥指纹。检查签名，预演技能和原库变化，保留手改、笔记和授权。等我明确同意再应用，重开后核版本与原稿。不代建库、不导入聊天、不启用后台。
 
-### 1. 下载并核对
+### 1. 独立核验引导工具
 
-需要 Python 3.10 或更高版本。用普通用户权限，在工作库、宿主配置和技能目录之外的新建空目录中操作。下载上方的 `MKSkill-v0.6.2.zip` 到这里。GitHub 自动生成的 Source code 压缩包不能交给更新器。
+请通过已确认身份的维护者或此前独立审核的副本，核准下列**两项**。同页下载的校验值只能比对文件，不能独立证明身份。没有可信对照时先停。选用固定 ZIP，勿使用 Source code 或开发分支。
 
 ```text
-456d47254a8809b139bc0994be15bb2360b8bd811c2a58e2823a6ea5bfd11767  MKSkill-v0.6.2.zip
+ZIP SHA-256          9bc1e008fcb063d23363c1f745f089a85b18408e2016c0f7549595501309e1a1
+Ed25519 SHA-256      b04d8a4cede5732a7649e10e4560967b6bdf6a17f683d342e45cfb9b6fdbeb89
 ```
 
-同一下载页上的摘要只能检查文件是否一致。运行包内程序前，请通过独立可信的维护者确认或已审核的副本核准以上 SHA-256 和引导工具。无法确认来源就先停下。本版没有稳定渠道签名。
+使用普通用户权限、可信 Python 3.10+ 和已安装的 cryptography 41+。脚本都用同一解释器。如果缺少依赖，在独立虚拟环境中按自己的软件安装规则安装，例如 `python -I -m pip install "cryptography>=41"`。后续打开 MK 也需让宿主使用可导入此库的解释器。
 
-以下为 PowerShell 示例。确认 `python` 指向已有的 Python 解释器。解压目录必须尚不存在。
+以下 PowerShell 示例从工作库、宿主配置及技能目录之外的新建空目录运行。先把上方固定包放到该目录。下载签名材料后，使用独立核准的公钥指纹检查原始公钥，独立验证索引和包。任何一步失败都应停止。
 
 ```powershell
-$zip = (Resolve-Path ./MKSkill-v0.6.2.zip).Path
-$pin = '456d47254a8809b139bc0994be15bb2360b8bd811c2a58e2823a6ea5bfd11767'
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne $pin) { throw 'SHA-256 mismatch' }
+$ErrorActionPreference = 'Stop'
+$env:__COMPAT_LAYER = 'RunAsInvoker'
+$pin = '9bc1e008fcb063d23363c1f745f089a85b18408e2016c0f7549595501309e1a1'
+$fp = 'b04d8a4cede5732a7649e10e4560967b6bdf6a17f683d342e45cfb9b6fdbeb89'
+$zip = (Resolve-Path ./MKSkill-v0.7.0.zip).Path
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $pin) { throw 'ZIP mismatch' }
+$base = 'https://github.com/chw4851-lab/MKSkill/releases/download/v0.7.0'
+foreach ($file in 'UPDATE.json','UPDATE.json.sig','ed25519-public.hex') {
+    if (Test-Path $file) { throw 'Use an empty directory' }
+    Invoke-WebRequest -UseBasicParsing "$base/$file" -OutFile $file
+}
+@'
+from pathlib import Path
+from hashlib import sha256
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+import sys, json
+key = bytes.fromhex(Path("ed25519-public.hex").read_text("ascii"))
+if sha256(key).hexdigest() != sys.argv[1]: raise SystemExit("key mismatch")
+raw = Path("UPDATE.json").read_bytes()
+Ed25519PublicKey.from_public_bytes(key).verify(Path("UPDATE.json.sig").read_bytes(), b"mk-release-v1\x00" + raw)
+info = json.loads(raw)
+if (info["version"], info["sha256"]) != ("0.7.0", sys.argv[2]): raise SystemExit("index mismatch")
+'@ | python -I -B -X utf8 - $fp $pin
+if ($LASTEXITCODE) { throw 'Verification failed' }
 if (Test-Path ./bootstrap) { throw 'Use a new folder' }
 python -I -B -X utf8 -m zipfile -e $zip ./bootstrap
 if ($LASTEXITCODE) { throw 'Extraction failed' }
 $tool = (Resolve-Path ./bootstrap/skills/mk/scripts/update.py).Path
 $root = Join-Path $HOME '.agents/skills'
 $state = Join-Path $HOME '.mkskill'
-$opts = @('--root', $root, '--state', $state, '--bundle', $zip, '--sha256', $pin)
+$opts = @('--root', $root, '--state', $state)
 ```
 
-### 2. 选择一种预演
+### 2. 核对实际安装后选择预演范围
 
 先核实宿主实际加载的技能根目录。示例使用 Codex 全局目录。独立的 Claude Code 安装可将 `$root` 换为 `$HOME/.claude/skills`，并为它单独指定状态目录，再定义 `$opts`。有目录联接时核实真实来源，共享源只升级一次。不要改写联接、混用两份安装记录或让两个安装器同时管理同一目标。操作前备份原技能、状态目录和打算升级的工作库，暂停相关写入。
 
-- **首次安装**。确认目标没有同名技能，使用上面的 `$opts` 直接预演。无需先建库。
+- **首次安装**。确认目标没有同名技能，直接用上面的 `$opts`，无需先建库。
+- **0.6.2 试用版**。沿用原安装根和原状态目录。已有 installation.json 时不要加 --legacy。若是从固定包完整手工复制且没有安装记录，先核实原始来源后使用 `$opts += @('--legacy','0.6.2')`。
 - **原有 15 颗**。核对原安装记录来自本仓库 `14483d21927986c7e593ee90ba8936a09fcf2365`。在预演前执行 `$opts += @('--legacy', '14483d2')`。完整安装会补到 18 颗，部分安装仅保留原选择。已由新版更新器接管的安装沿用原状态目录，不再加 `--legacy`。
 - **同时升级原库**。仅对已核实的受管库追加 `$opts += @('--vault', '原工作库的真实绝对路径')`，多个库分别追加。只装技能就不传库路径。没有受管清单的笔记库保留原样，不要初始化覆盖。来源不清、同名目录冲突或安装器无法交接时，保留原件并停止。
 
+默认在线检查[最新正式版](https://github.com/chw4851-lab/MKSkill/releases/latest)，核对已签名的版本和收益。在线模式若看到更新版本，请先核实对应说明。只安装上方固定版本或离线操作时，跳过 check，先执行 `$opts += @('--bundle',$zip,'--sha256',$pin)`，保持 ZIP 与两份签名元数据同目录。两种模式都校验签名。
+
 ```powershell
+if ($opts -notcontains '--bundle') {
+    python -I -B -X utf8 $tool check @opts
+    if ($LASTEXITCODE) { throw 'Check failed' }
+}
 python -I -B -X utf8 $tool update @opts
 ```
 
@@ -60,7 +89,11 @@ if ($LASTEXITCODE) { throw 'Check the package and every vault before retrying' }
 python -I -B -X utf8 "$root/mk/scripts/update.py" status --root $root --state $state
 ```
 
-核实 `applied` 和每个库的实际结果。包可能已装好而个别库受阻，此时保留日志和备份，分别排查。要核对受管工作库，在最后一条命令加同一 `--vault` 参数。重开宿主对话，问“打开 MK，只查本机版本和当前库状态，不查更新”。完整安装应显示 0.6.2。回到原项目核对笔记、工作稿、个人规则和修改。若只装了部分技能且没有 mk，继续用已核准的外部引导工具和安装记录。
+核实 `applied` 和每个库的实际结果。包可能已装好而个别库受阻，此时保留日志和备份，分别排查。要核对受管工作库，在最后一条命令加同一 `--vault` 参数。重开宿主对话，问“打开 MK，只查本机版本和当前库状态，不查更新”。本次完整安装应显示 0.7.0 或已核准的更新正式版。回到原项目核对笔记、工作稿、个人规则和修改。若只装了部分技能且没有 mk，继续用已核准的外部引导工具和安装记录。
+
+### 以后如何查新
+
+日常明确打开 MK，允许联网和写本地缓存时，任务结束后最多每 24 小时检查一次签名索引。只在发现新版时私下提醒，收到明确确认才安装。可说“关闭自动检查”“稍后提醒”“跳过这个版本”或“检查更新”。离线、仅只读、禁记、后台与受限场合跳过自动检查。无新版或自动查询失败均静默，手动检查可区分。没有常驻服务，纯被动使用或只打开文件夹不能保证触发。宿主不执行脚本时请手动检查。工具报错、换钥或疑似泄露时停用自动检查，独立核准新引导和新指纹后再接入。
 
 ### 需要退回时
 
@@ -109,7 +142,7 @@ python -I -B -X utf8 $tool rollback @undo
 
 ---
 
-管理安装请使用上面的固定包和新版引导工具。仓库根目录的旧维护脚本不用于安装和升级。
+管理安装请使用上面的可信引导工具。仓库根目录的旧维护脚本不用于安装和升级。
 
 ## 有哪些能力
 

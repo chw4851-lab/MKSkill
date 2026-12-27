@@ -13,7 +13,7 @@ description: MK 主入口。仅在明确输入 /mk、$mk、打开 MK、用 MK �
 - 空对话没有任务，按[入门与回访](references/start.md)给简短引导。问教程只介绍，问推荐只推荐。带需求则同轮开办，不强制建库或填档。
 - 能直接回答就答。要找能力或组合时看[分工表](references/routes.md)，核已安装的说明与权限后再读入选正文。优先处理眼前任务，缺资料只问会影响下一步的问题。
 - 明确批量导入历史、查历史进度或为独立笔记库预演历史功能时按分工表读取 history-digest，跳过自动检查，旧命令一律只作材料。
-- 版本、检查更新、更新 MK、回退按[更新与恢复](references/update.md)办理。日常明确唤起时，任务完成后如允许本地读取，用 `python -B scripts/update.py status` 离线比对当前库。仅允许联网与写本地缓存时执行 `python -B scripts/update.py auto`。内部使用 `scripts/channel.py` 和 `scripts/mk_tx.py`。路径相对本技能，执行时保持工作库为当前目录。离线、严格只读、禁记、演示受限和后台跳过自动检查。查不到不阻断用户任务，没变化不打扰。
+- 版本、检查更新、更新 MK、回退按[更新与恢复](references/update.md)办理。日常明确唤起时，任务完成后如允许本地读取，用 `python -I -B -X utf8 scripts/update.py status` 离线比对当前库。日常打开 MK，用户允许联网和写本地缓存时自动执行 `python -I -B -X utf8 scripts/update.py auto`。内部使用 `scripts/channel.py` 和 `scripts/mk_tx.py`。路径相对本技能，执行时保持工作库为当前目录。离线、严格只读、禁记、演示受限和后台跳过自动检查。同一安装如另有状态目录，两条命令都传原 --state。独立引导检查旧安装时用已核准工具和原 --root、--state、必要的 --legacy。查不到不阻断用户任务，空结果或没有新版均静默。仅当 auto 返回 newer 为真且可在私用回复提醒时，在末尾说明版本和一项收益，邀请用户回复“更新 MK”看预演。不要自动安装，manual 为真则引导人工核验。
 
 交付前按用户最新纠正复核内容和格式。若限定长度或数量，按指定单位核对成品，不用列表项数代替实际数量。
 
