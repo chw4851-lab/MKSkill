@@ -1,6 +1,6 @@
 # MKSkill 安装与更新 · 给 AI 助手
 
-**0.7.0 正式版** · [下载 v0.7.0 固定包](https://github.com/chw4851-lab/MKSkill/releases/download/v0.7.0/MKSkill-v0.7.0.zip) · [签名与校验文件](https://github.com/chw4851-lab/MKSkill/releases/tag/v0.7.0) · [18 颗技能](skills-manifest.json)
+**0.7.1 正式版** · [下载 v0.7.1 固定包](https://github.com/chw4851-lab/MKSkill/releases/download/v0.7.1/MKSkill-v0.7.1.zip) · [签名与校验文件](https://github.com/chw4851-lab/MKSkill/releases/tag/v0.7.1) · [18 颗技能](skills-manifest.json)
 
 ## 安装或升级
 
@@ -15,7 +15,7 @@
 请通过已确认身份的维护者或此前独立审核的副本，核准下列**两项**。同页下载的校验值只能比对文件，不能独立证明身份。没有可信对照时先停。选用固定 ZIP，勿使用 Source code 或开发分支。
 
 ```text
-ZIP SHA-256          9bc1e008fcb063d23363c1f745f089a85b18408e2016c0f7549595501309e1a1
+ZIP SHA-256          04000e47ab1cba5657c40e003795c798ce269a0ab5315f43cb7f161cf10b3351
 Ed25519 SHA-256      b04d8a4cede5732a7649e10e4560967b6bdf6a17f683d342e45cfb9b6fdbeb89
 ```
 
@@ -26,11 +26,11 @@ Ed25519 SHA-256      b04d8a4cede5732a7649e10e4560967b6bdf6a17f683d342e45cfb9b6fd
 ```powershell
 $ErrorActionPreference = 'Stop'
 $env:__COMPAT_LAYER = 'RunAsInvoker'
-$pin = '9bc1e008fcb063d23363c1f745f089a85b18408e2016c0f7549595501309e1a1'
+$pin = '04000e47ab1cba5657c40e003795c798ce269a0ab5315f43cb7f161cf10b3351'
 $fp = 'b04d8a4cede5732a7649e10e4560967b6bdf6a17f683d342e45cfb9b6fdbeb89'
-$zip = (Resolve-Path ./MKSkill-v0.7.0.zip).Path
+$zip = (Resolve-Path ./MKSkill-v0.7.1.zip).Path
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $pin) { throw 'ZIP mismatch' }
-$base = 'https://github.com/chw4851-lab/MKSkill/releases/download/v0.7.0'
+$base = 'https://github.com/chw4851-lab/MKSkill/releases/download/v0.7.1'
 foreach ($file in 'UPDATE.json','UPDATE.json.sig','ed25519-public.hex') {
     if (Test-Path $file) { throw 'Use an empty directory' }
     Invoke-WebRequest -UseBasicParsing "$base/$file" -OutFile $file
@@ -45,7 +45,7 @@ if sha256(key).hexdigest() != sys.argv[1]: raise SystemExit("key mismatch")
 raw = Path("UPDATE.json").read_bytes()
 Ed25519PublicKey.from_public_bytes(key).verify(Path("UPDATE.json.sig").read_bytes(), b"mk-release-v1\x00" + raw)
 info = json.loads(raw)
-if (info["version"], info["sha256"]) != ("0.7.0", sys.argv[2]): raise SystemExit("index mismatch")
+if (info["version"], info["sha256"]) != ("0.7.1", sys.argv[2]): raise SystemExit("index mismatch")
 '@ | python -I -B -X utf8 - $fp $pin
 if ($LASTEXITCODE) { throw 'Verification failed' }
 if (Test-Path ./bootstrap) { throw 'Use a new folder' }
@@ -90,7 +90,7 @@ if ($LASTEXITCODE) { throw 'Check the package and every vault before retrying' }
 python -I -B -X utf8 "$root/mk/scripts/update.py" status --root $root --state $state
 ```
 
-核实 `applied` 和每个库的实际结果。包可能已装好而个别库受阻，此时保留日志和备份，分别排查。要核对受管工作库，在最后一条命令加同一 `--vault` 参数。重开宿主对话，问“打开 MK，只查本机版本和当前库状态，不查更新”。本次完整安装应显示 0.7.0 或已核准的更新正式版。回到原项目核对笔记、工作稿、个人规则和修改。若只装了部分技能且没有 mk，继续用已核准的外部引导工具和安装记录。
+核实 `applied` 和每个库的实际结果。包可能已装好而个别库受阻，此时保留日志和备份，分别排查。要核对受管工作库，在最后一条命令加同一 `--vault` 参数。重开宿主对话，问“打开 MK，只查本机版本和当前库状态，不查更新”。本次完整安装应显示 0.7.1 或已核准的更新正式版。回到原项目核对笔记、工作稿、个人规则和修改。若只装了部分技能且没有 mk，继续用已核准的外部引导工具和安装记录。
 
 ### 以后如何查新
 
