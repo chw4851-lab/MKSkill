@@ -9,12 +9,17 @@ import hashlib
 import json
 import os
 import re
-import shutil
+import contextlib
 import sys
 import uuid
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(SKILL_ROOT / "scripts"))
+from mk_tx import (commit, digest, encode, linked, lock, preflight, read,
+                   ready, require, rollback, safe)
+
 DEFAULT_TEMPLATE = SKILL_ROOT / "assets" / "vault-template"
 
 CODE_MARKERS = {
@@ -62,16 +67,7 @@ def atomic_write_json(path: Path, obj: dict) -> None:
     atomic_write_bytes(path, raw)
 
 
-def safe_rel_path(base: Path, rel: str) -> Path:
-    if not isinstance(rel, str) or not rel.strip() or rel.startswith(("/", "\\")) or ":" in rel:
-        raise ValueError(f"非法相对路径：{rel!r}")
-    p = (base / rel).resolve()
-    base_res = base.resolve()
-    try:
-        p.relative_to(base_res)
-    except ValueError as exc:
-        raise ValueError(f"路径越界：{rel!r}") from exc
-    return p
+safe_rel_path = safe
 
 
 def load_and_validate_template_meta(template_dir: Path) -> dict:
@@ -142,9 +138,10 @@ def find_incomplete_txs(vault: Path) -> list[str]:
     for tf in sorted(tx_dir.glob("*.json")):
         try:
             data = json.loads(tf.read_text(encoding="utf-8"))
-        except Exception:
+        except ValueError:
+            pending.append(tf.name)
             continue
-        if not data.get("rolled_back", False) and data.get("state") == "in_progress":
+        if not data.get("rolled_back", False) and data.get("state") in ("in_progress", "rolling_back"):
             pending.append(str(data.get("tx_id") or tf.stem))
     return pending
 
@@ -158,12 +155,14 @@ def bounded_scan(root: Path, max_depth: int = MAX_SCAN_DEPTH, max_files: int = M
     for dirpath, dirnames, filenames in os.walk(root):
         cur = Path(dirpath)
         depth = len(cur.parts) - base_depth
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_SCAN_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_SCAN_DIRS and not linked(Path(dirpath) / d))
         if depth >= max_depth:
             if dirnames:
                 truncated = True
             dirnames[:] = []
         for name in sorted(filenames):
+            if linked(cur / name):
+                continue
             files.append(cur / name)
             if len(files) >= max_files:
                 return files, True
@@ -175,7 +174,7 @@ def detect_sync_conflicts(root: Path) -> list[str]:
     if not root.exists():
         return hits
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_SCAN_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_SCAN_DIRS and not linked(Path(dirpath) / d))
         cur = Path(dirpath)
         for name in sorted(filenames):
             low = name.lower()
@@ -186,7 +185,8 @@ def detect_sync_conflicts(root: Path) -> list[str]:
 
 def cmd_init(args: argparse.Namespace) -> int:
     template_dir = Path(args.template).expanduser().resolve()
-    target = Path(args.target).expanduser().resolve()
+    target = Path(args.target).expanduser().absolute()
+    require(target == target.resolve() and not linked(target), "confirm real target path")
     meta = load_and_validate_template_meta(template_dir)
 
     danger = check_danger_directory(target)
@@ -344,8 +344,8 @@ def cmd_check(args: argparse.Namespace) -> int:
 
     if manifest and manifest.get("managed_files"):
         for rel, info in manifest["managed_files"].items():
-            fp = vault / rel
-            base_fp = vault / ".workspace" / "baselines" / rel
+            fp = safe(vault, rel)
+            base_fp = safe(vault, ".workspace/baselines/" + rel)
             if not base_fp.is_file():
                 faults.append(f"缺少官方基线原文备份：.workspace/baselines/{rel}")
             if not fp.is_file():
@@ -460,341 +460,117 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if not faults else 2
 
 
-def cmd_upgrade(args: argparse.Namespace) -> int:
-    vault = Path(args.vault).expanduser().resolve()
-    template_dir = Path(args.template).expanduser().resolve()
-    manifest_path = vault / ".workspace" / "manifest.json"
-    if not manifest_path.is_file():
-        print(f"错误：找不到受管清单 {manifest_path}。", file=sys.stderr)
-        return 1
+def official(rel):
+    return rel in ("AGENTS.md", "CLAUDE.md") or rel.startswith("工作规则/通用规则/")
 
-    pending_txs = find_incomplete_txs(vault)
-    if pending_txs:
-        print(json.dumps({
-            "ok": False, "action": "upgrade", "blocked": True,
-            "reason": f"检测到未完成的升级事务（{', '.join(pending_txs)}），请先执行 rollback 恢复干净状态后再升级",
-        }, ensure_ascii=False, indent=2))
-        return 3
 
-    # Check cloud sync conflicts across ALL managed surfaces (AGENTS.md, CLAUDE.md, 通用规则, .workspace)
-    sync_conflicts = []
-    for f in vault.iterdir():
-        if f.is_file() and f.name.lower().startswith(("agents", "claude")) and any(p in f.name.lower() for p in CONFLICT_PATTERNS):
-            sync_conflicts.append(f.name)
-    for sub in (vault / "工作规则" / "通用规则", vault / ".workspace"):
-        if sub.is_dir():
-            for rel in detect_sync_conflicts(sub):
-                sync_conflicts.append(f"{sub.relative_to(vault)}/{rel}".replace("\\", "/"))
-    if sync_conflicts:
-        print(json.dumps({
-            "ok": False, "action": "upgrade", "blocked": True,
-            "reason": "检测到受管区域存在云盘同步冲突副本，已整批暂停升级",
-            "conflicts": sync_conflicts,
-        }, ensure_ascii=False, indent=2))
-        return 3
+def plan(vault, template):
+    ws = safe(vault, ".workspace")
+    record = safe(ws, "manifest.json")
+    raw = read(record)
+    meta = load_and_validate_template_meta(template)
+    if not raw:
+        diff = {p: ("missing" if not safe(vault, p).exists() else
+                    "same" if sha256_file(safe(vault, p)) == sha256_file(template / p) else "different")
+                for p in meta["managed_files"]}
+        raise ValueError(f"无受管清单，须单独确认接入，禁止初始化覆盖: {diff}")
+    data = json.loads(raw)
+    vid = data["vault_id"]
+    require(data["schema_version"] == 1 and re.fullmatch("[0-9a-f]{12}", vid)
+            and data["layout"] == meta["layout"], "unknown vault")
+    ready(ws)
+    for item in vault.iterdir():
+        if item.name.lower().startswith(("agents", "claude")):
+            require(not any(k in item.name.lower() for k in CONFLICT_PATTERNS), item.name)
+    for sub in (ws, safe(vault, "工作规则/通用规则")):
+        conflicts = detect_sync_conflicts(sub)
+        require(not conflicts, conflicts)
 
-    meta = load_and_validate_template_meta(template_dir)
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("schema_version") != 1 or not manifest.get("vault_id"):
-        print("错误：manifest.json 无效或缺少 vault_id。", file=sys.stderr)
-        return 1
-
-    baselines_dir = vault / ".workspace" / "baselines"
-    managed_records = manifest.get("managed_files", {})
-
-    plan: list[dict] = []
-    blockers: list[dict] = []
-
-    for rel in meta["managed_files"]:
-        src = safe_rel_path(template_dir, rel)
-        dst = safe_rel_path(vault, rel)
-        new_bytes = src.read_bytes()
-        new_hash = sha256_bytes(new_bytes)
-        rec = managed_records.get(rel)
-        base_hash = rec.get("baseline_hash") if rec else None
-        base_fp = safe_rel_path(baselines_dir, rel)
-        local_exists = dst.is_file()
-        local_hash = sha256_file(dst) if local_exists else None
-
-        if rec is None:
-            if not local_exists:
-                status = "add"
-            elif local_hash == new_hash:
-                status = "adopt_identical"
-            else:
-                status = "collision_skip"
-                blockers.append({"path": rel, "status": status, "reason": "目标路径已存在非受管同名文件，整批暂停以防覆盖"})
+    source, goal = data["template_version"], meta["template_version"]
+    old = data["managed_files"]
+    policy = json.loads(read(template / "migrations.json"))
+    target = {p: read(safe(template, p)) for p in meta["managed_files"]}
+    target_hash = {p: sha256_bytes(b) for p, b in target.items()}
+    previous = policy["baselines"].get(source)
+    require(previous and set(old) == set(previous), "unknown or incomplete baseline")
+    require(target_hash == policy["baselines"][goal], "invalid template")
+    edge = policy["steps"].get(source + ">" + goal) if source != goal else {}
+    require(edge is not None, "missing migration step")
+    require(set(target) - set(old) == set(edge.get("add", [])) | set(edge.get("rename", {}).values())
+            and set(old) - set(target) == set(edge.get("remove", [])) | set(edge.get("rename", {})),
+            "undeclared layout change")
+    changes, statuses, records = {}, {}, {}
+    for rel in sorted(set(old) | set(target)):
+        require(official(rel), rel)
+        dest = safe(vault, rel)
+        base = safe(ws, "baselines/" + rel)
+        now, before, new = read(dest), read(base), target.get(rel)
+        if rel in old:
+            info = old[rel]
+            require(info["ownership"] == "official_managed" and before is not None
+                    and sha256_bytes(before) == info["baseline_hash"] == previous[rel],
+                    f"missing/invalid baseline: {rel}")
+            if now is None:
+                raise ValueError(f"deleted by user: {rel}")
+            if sha256_bytes(now) != previous[rel]:
+                if target_hash.get(rel) == previous[rel]:
+                    statuses[rel] = "keep_local"
+                else:
+                    raise ValueError(f"conflict: {rel} (inspect locally)")
         else:
-            if not base_fp.is_file():
-                status = "missing_baseline"
-                blockers.append({"path": rel, "status": status, "reason": "缺少旧版官方基线原文，无法安全比对"})
-            elif not local_exists:
-                status = "deleted_by_user"
-                if new_hash != base_hash:
-                    blockers.append({"path": rel, "status": status, "reason": "用户已删除该受管文件而官方有新版，整批暂停等待人工决定"})
-            elif local_hash == new_hash:
-                status = "refresh_baseline" if base_hash != new_hash else "unchanged"
-            elif local_hash == base_hash and new_hash != base_hash:
-                status = "update"
-            elif local_hash != base_hash and new_hash == base_hash:
-                status = "keep_local"
-            else:
-                status = "conflict"
-                base_lines = base_fp.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-                local_lines = dst.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-                new_lines = new_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
-                blockers.append({
-                    "path": rel,
-                    "status": "conflict",
-                    "reason": "本地修改了官方受管文件且官方也有新版；整批暂停绝不覆盖，请先将本地修改迁入 工作规则/个人规则/",
-                    "diff_local_vs_baseline": "".join(difflib.unified_diff(base_lines, local_lines, fromfile="baseline", tofile="local")),
-                    "diff_official_vs_baseline": "".join(difflib.unified_diff(base_lines, new_lines, fromfile="baseline", tofile="official-new")),
-                })
+            require(now is before is None, f"collision: {rel}")
+        if new is not None:
+            records[rel] = dict(ownership="official_managed", template_version=goal,
+                                baseline_hash=target_hash[rel])
+        if target_hash.get(rel) != previous.get(rel):
+            changes[dest] = now, new
+            changes[base] = before, new
+            statuses[rel] = "remove" if new is None else "add" if now is None else "update"
+        statuses.setdefault(rel, "unchanged")
+    if source != goal:
+        data.update(template_version=goal, managed_files=records)
+        changes[record] = raw, encode(data)
+    preflight(vault, ws, changes)
+    result = dict(vault=str(vault), vault_id=vid, device=vault.stat().st_dev, inode=vault.stat().st_ino, from_version=source, to_version=goal,
+                  plan=statuses, changed=bool(changes), behavior=edge.get("behavior"))
+    result["expect"] = digest(encode([result, digest(raw), target_hash]))
+    return result, changes
 
-        plan.append({"path": rel, "status": status})
 
-    actionable = [p for p in plan if p["status"] in ("update", "add", "adopt_identical", "refresh_baseline")]
+def upgrade(vault, template, expect=None):
+    result, changes = plan(vault, template)
+    if expect is not None:
+        require(expect == result["expect"], "preview expired")
+        if changes:
+            ws = safe(vault, ".workspace")
+            with lock(safe(ws, "transactions/write.lock")):
+                fresh, changes = plan(vault, template)
+                require(fresh == result, "preview expired")
+                result.update(commit(vault, ws, ws / "manifest.json", changes, result["vault_id"]))
+    return result
 
-    if blockers:
-        print(json.dumps({
-            "ok": False,
-            "dry_run": not args.apply,
-            "action": "upgrade",
-            "blocked": True,
-            "from_version": manifest.get("template_version"),
-            "to_version": meta["template_version"],
-            "plan": plan,
-            "blockers": blockers,
-            "note": "存在未解决阻塞项，已整批拒写，manifest 版本未推进。",
-        }, ensure_ascii=False, indent=2))
-        return 3
 
-    if not actionable and manifest.get("template_version") == meta["template_version"]:
-        print(json.dumps({
-            "ok": True,
-            "dry_run": not args.apply,
-            "action": "upgrade",
-            "changed": False,
-            "version": manifest.get("template_version"),
-            "plan": plan,
-            "note": "所有受管文件均为最新，无需写入，未创建空备份与空事务。",
-        }, ensure_ascii=False, indent=2))
-        return 0
-
-    if not args.apply:
-        print(json.dumps({
-            "ok": True,
-            "dry_run": True,
-            "action": "upgrade",
-            "changed": True,
-            "from_version": manifest.get("template_version"),
-            "to_version": meta["template_version"],
-            "plan": plan,
-            "note": "预检全部安全无冲突，追加 --apply 执行原子升级（仅备受管文件）。",
-        }, ensure_ascii=False, indent=2))
-        return 0
-
-    tx_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid.uuid4().hex[:4]
-    backup_dir = vault / ".workspace" / "backups" / tx_id
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    atomic_write_bytes(backup_dir / "manifest.json", manifest_path.read_bytes())
-    if baselines_dir.is_dir():
-        shutil.copytree(baselines_dir, backup_dir / "baselines", dirs_exist_ok=True)
-
-    # WAL Stage 1: back up all target files and persist an in_progress transaction BEFORE touching any managed file
-    staged_ops: list[dict] = []
-    tx_entries: list[dict] = []
-    for item in actionable:
-        rel = item["path"]
-        status = item["status"]
-        src = safe_rel_path(template_dir, rel)
-        dst = safe_rel_path(vault, rel)
-        new_bytes = src.read_bytes()
-        new_hash = sha256_bytes(new_bytes)
-
-        if status == "update":
-            old_bytes = dst.read_bytes()
-            old_hash = sha256_bytes(old_bytes)
-            atomic_write_bytes(backup_dir / "files" / rel, old_bytes)
-            tx_entries.append({"path": rel, "action": "update", "before_hash": old_hash, "after_hash": new_hash})
-        elif status == "add":
-            tx_entries.append({"path": rel, "action": "add", "before_hash": None, "after_hash": new_hash})
-        else:
-            tx_entries.append({"path": rel, "action": status, "before_hash": None, "after_hash": new_hash})
-        staged_ops.append({"rel": rel, "status": status, "dst": dst, "new_bytes": new_bytes, "new_hash": new_hash})
-
-    prev_version = manifest.get("template_version")
-    tx_path = vault / ".workspace" / "transactions" / f"{tx_id}.json"
-    tx_record = {
-        "schema_version": 1,
-        "tx_id": tx_id,
-        "vault_id": manifest["vault_id"],
-        "state": "in_progress",
-        "rolled_back": False,
-        "created_at": dt.datetime.now().isoformat(timespec="seconds"),
-        "from_version": prev_version,
-        "to_version": meta["template_version"],
-        "backup_dir": str(backup_dir.relative_to(vault)).replace("\\", "/"),
-        "entries": tx_entries,
-    }
-    atomic_write_json(tx_path, tx_record)
-
-    # WAL Stage 2: write managed files and baselines
-    for op in staged_ops:
-        rel = op["rel"]
-        status = op["status"]
-        dst = op["dst"]
-        new_bytes = op["new_bytes"]
-        new_hash = op["new_hash"]
-
-        if status in ("update", "add"):
-            atomic_write_bytes(dst, new_bytes)
-            atomic_write_bytes(safe_rel_path(baselines_dir, rel), new_bytes)
-            if sha256_file(dst) != new_hash:
-                raise SystemExit(f"错误：升级后文件校验失败：{rel}")
-        else:
-            atomic_write_bytes(safe_rel_path(baselines_dir, rel), new_bytes)
-        managed_records[rel] = {
-            "ownership": "official_managed",
-            "baseline_hash": new_hash,
-            "template_version": meta["template_version"],
-        }
-
-    # WAL Stage 3: commit manifest and mark transaction committed
-    manifest["template_version"] = meta["template_version"]
-    manifest["managed_files"] = managed_records
-    manifest["last_upgraded_at"] = dt.datetime.now().isoformat(timespec="seconds")
-    atomic_write_json(manifest_path, manifest)
-
-    tx_record["state"] = "committed"
-    tx_record["committed_at"] = dt.datetime.now().isoformat(timespec="seconds")
-    atomic_write_json(tx_path, tx_record)
-
-    print(json.dumps({
-        "ok": True,
-        "dry_run": False,
-        "action": "upgrade",
-        "changed": True,
-        "tx_id": tx_id,
-        "from_version": prev_version,
-        "to_version": meta["template_version"],
-        "applied": [e["path"] for e in tx_entries],
-        "backup_dir": tx_record["backup_dir"],
-    }, ensure_ascii=False, indent=2))
+def cmd_upgrade(args):
+    path = Path(args.vault).expanduser().absolute()
+    require(path == path.resolve() and not linked(path), "confirm real vault path")
+    require(not args.apply or args.expect, "provide preview --expect")
+    result = upgrade(Path(args.vault).expanduser().resolve(strict=True),
+                     Path(args.template).expanduser().resolve(), args.expect if args.apply else None)
+    print(json.dumps(dict(ok=True, dry_run=not args.apply, **result), ensure_ascii=False))
     return 0
 
 
-def cmd_rollback(args: argparse.Namespace) -> int:
-    vault = Path(args.vault).expanduser().resolve()
-    manifest_path = vault / ".workspace" / "manifest.json"
-    tx_dir = vault / ".workspace" / "transactions"
-    if not manifest_path.is_file() or not tx_dir.is_dir():
-        print("错误：缺少受管清单或升级事务目录。", file=sys.stderr)
-        return 1
-
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    # Strict chain-head: only the latest un-rolled-back transaction is eligible
-    active_txs = []
-    for tf in sorted(tx_dir.glob("*.json")):
-        data = json.loads(tf.read_text(encoding="utf-8"))
-        if not data.get("rolled_back", False):
-            active_txs.append((tf, data))
-
-    if not active_txs:
-        print(json.dumps({"ok": False, "action": "rollback", "blocked": True, "reason": "没有可回退的未撤销事务（禁止重复回退）"}, ensure_ascii=False, indent=2))
-        return 3
-
-    head_path, tx = active_txs[-1]
-    if args.tx and args.tx != tx["tx_id"]:
-        print(json.dumps({
-            "ok": False, "action": "rollback", "blocked": True,
-            "reason": f"只允许回退当前最新未撤销事务 {tx['tx_id']}，禁止越级回退 {args.tx}",
-        }, ensure_ascii=False, indent=2))
-        return 3
-
-    if tx.get("vault_id") != manifest.get("vault_id"):
-        print(json.dumps({"ok": False, "action": "rollback", "blocked": True, "reason": "事务所属 vault_id 与当前工作库不匹配"}, ensure_ascii=False, indent=2))
-        return 3
-
-    backup_dir = vault / tx["backup_dir"]
-    if not backup_dir.is_dir() or not (backup_dir / "manifest.json").is_file():
-        print(json.dumps({"ok": False, "action": "rollback", "blocked": True, "reason": "事务对应备份不完整，拒绝回退"}, ensure_ascii=False, indent=2))
-        return 3
-
-    is_interrupted = tx.get("state") == "in_progress"
-    blockers: list[dict] = []
-    plan: list[dict] = []
-    for entry in tx.get("entries", []):
-        rel = entry["path"]
-        dst = safe_rel_path(vault, rel)
-        cur_hash = sha256_file(dst) if dst.is_file() else None
-        if is_interrupted:
-            allowed_hashes = {entry["after_hash"], entry.get("before_hash")}
-            if cur_hash not in allowed_hashes:
-                blockers.append({"path": rel, "reason": "该受管文件与中断升级前后基线均不匹配，已整批暂停回退"})
-                continue
-        elif cur_hash != entry["after_hash"]:
-            blockers.append({"path": rel, "reason": "该受管文件在升级后又被修改，整批暂停回退以防清单失配或覆盖后续改动"})
-            continue
-        if entry["action"] == "update":
-            bk_file = backup_dir / "files" / rel
-            if not bk_file.is_file() or sha256_file(bk_file) != entry["before_hash"]:
-                blockers.append({"path": rel, "reason": "备份文件缺失或哈希不匹配"})
-                continue
-            plan.append({"path": rel, "status": "restore_from_backup"})
-        elif entry["action"] == "add":
-            plan.append({"path": rel, "status": "remove_added_file"})
-        else:
-            plan.append({"path": rel, "status": "restore_baseline_only"})
-
-    if blockers:
-        print(json.dumps({
-            "ok": False, "dry_run": not args.apply, "action": "rollback", "blocked": True,
-            "tx_id": tx["tx_id"], "blockers": blockers,
-            "note": "存在升级后改动或备份缺损，已整批拒写，0 文件改动、manifest 保持一致。",
-        }, ensure_ascii=False, indent=2))
-        return 3
-
-    if not args.apply:
-        print(json.dumps({
-            "ok": True, "dry_run": True, "action": "rollback",
-            "tx_id": tx["tx_id"], "plan": plan,
-            "note": "整批预检通过（绝不触碰升级后新增的用户项目与个人记录），加 --apply 执行。",
-        }, ensure_ascii=False, indent=2))
-        return 0
-
-    restored: list[str] = []
-    for item in plan:
-        rel = item["path"]
-        dst = safe_rel_path(vault, rel)
-        if item["status"] == "restore_from_backup":
-            atomic_write_bytes(dst, (backup_dir / "files" / rel).read_bytes())
-            restored.append(rel)
-        elif item["status"] == "remove_added_file":
-            if dst.is_file():
-                dst.unlink()
-            restored.append(rel)
-
-    # Atomically restore baselines and manifest together
-    baselines_dir = vault / ".workspace" / "baselines"
-    old_baselines = backup_dir / "baselines"
-    if baselines_dir.is_dir():
-        shutil.rmtree(baselines_dir)
-    if old_baselines.is_dir():
-        shutil.copytree(old_baselines, baselines_dir)
-    else:
-        baselines_dir.mkdir(parents=True, exist_ok=True)
-    atomic_write_bytes(manifest_path, (backup_dir / "manifest.json").read_bytes())
-
-    tx["rolled_back"] = True
-    tx["state"] = "rolled_back"
-    tx["rolled_back_at"] = dt.datetime.now().isoformat(timespec="seconds")
-    atomic_write_json(head_path, tx)
-
-    print(json.dumps({
-        "ok": True, "dry_run": False, "action": "rollback",
-        "tx_id": tx["tx_id"], "restored": restored,
-    }, ensure_ascii=False, indent=2))
+def cmd_rollback(args):
+    vault = Path(args.vault).expanduser().resolve(strict=True)
+    require(vault == Path(args.vault).expanduser().absolute(), "confirm real vault path")
+    ws = safe(vault, ".workspace")
+    record = safe(ws, "manifest.json")
+    vid = json.loads(read(record))["vault_id"]
+    require(not args.apply or args.tx, "specify preview --tx")
+    with lock(safe(ws, "transactions/write.lock")) if args.apply else contextlib.nullcontext():
+        result = rollback(vault, ws, record, vid, lambda p, tx: official(
+            p.removeprefix(".workspace/baselines/")), args.apply, args.tx)
+    print(json.dumps(dict(ok=True, **result), ensure_ascii=False))
     return 0
 
 
@@ -819,6 +595,8 @@ def main() -> int:
     p_up.add_argument("--template", default=str(DEFAULT_TEMPLATE), help="新版模板目录")
     p_up.add_argument("--apply", action="store_true", help="确认执行升级（默认只读预演）")
 
+    p_up.add_argument("--expect")
+
     p_rb = sub.add_parser("rollback", help="链头整批安全回退（不删除升级后用户新增内容）")
     p_rb.add_argument("vault", help="工作库目录")
     p_rb.add_argument("--tx", default=None, help="指定事务编号（仅允许最新未撤销事务）")
@@ -826,7 +604,11 @@ def main() -> int:
 
     args = parser.parse_args()
     handlers = {"init": cmd_init, "check": cmd_check, "upgrade": cmd_upgrade, "rollback": cmd_rollback}
-    return handlers[args.cmd](args)
+    try:
+        return handlers[args.cmd](args)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        print(json.dumps(dict(ok=False, blocked=True, reason=str(error)), ensure_ascii=False))
+        return 3
 
 
 if __name__ == "__main__":

@@ -1,0 +1,43 @@
+{
+  "product": "MK",
+  "version": "0.6.2",
+  "channel": "candidate",
+  "published": null,
+  "min_updater": 1,
+  "compatible": [
+    "0.2.1",
+    "0.3.0",
+    "0.4.0",
+    "0.5.0",
+    "0.5.1",
+    "0.6.0",
+    "0.6.1",
+    "0.6.2"
+  ],
+  "reload": true,
+  "benefits": [
+    "圆桌从原话到补位逐席核对同版材料与回件依据",
+    "已授权工作稿按用途延续同稿，合并保留原件和局部决定",
+    "独立笔记库按授权限定读取范围，可分批使用及退回历史，不接管旧库"
+  ],
+  "managed_skills": [
+    "audience-gate",
+    "change-guard",
+    "context-digest",
+    "context-review",
+    "context-sentinel",
+    "decision-track",
+    "document-maintain",
+    "faithful-organize",
+    "history-digest",
+    "make-skill",
+    "mk",
+    "roundtable",
+    "rule-evolve",
+    "think-clarify",
+    "vault-maintain",
+    "verify-before-done",
+    "visual-check",
+    "work-handoff"
+  ]
+}
