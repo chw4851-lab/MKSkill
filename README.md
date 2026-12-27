@@ -24,12 +24,12 @@ MKSkill 让 Codex、Claude Code 等 AI 助手帮你找回当时的理由，按�
 
 ## 把这句话发给 AI
 
-适用于能联网、能操作本机文件的 AI 助手。
+请用能联网、能读写本机文件的 AI。
 
 ```text
 请按官方说明安装或更新 MKSkill，
 等我确认再动手。
-https://raw.githubusercontent.com/chw4851-lab/MKSkill/main/INSTALL.md
+https://github.com/chw4851-lab/MKSkill/blob/main/INSTALL.md
 ```
 
 [版权与使用条款](LICENSE)
